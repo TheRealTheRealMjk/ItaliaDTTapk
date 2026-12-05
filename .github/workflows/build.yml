@@ -19,7 +19,9 @@ jobs:
         with:
           gradle-version: "8.11.1"
       - run: gradle test assembleDebug
-      - run: cp app/build/outputs/apk/debug/app-debug.apk ItaliaDTT.apk
+      - run: |
+          cp app/build/outputs/apk/debug/app-debug.apk ItaliaDTT.apk
+          echo "$GITHUB_RUN_NUMBER" > version.txt
       - uses: actions/upload-artifact@v4
         with:
           name: ItaliaDTT
@@ -30,4 +32,6 @@ jobs:
         with:
           tag_name: latest
           name: Ultima versione
-          files: ItaliaDTT.apk
+          files: |
+            ItaliaDTT.apk
+            version.txt

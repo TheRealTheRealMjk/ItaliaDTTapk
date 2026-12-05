@@ -7,8 +7,10 @@ android {
         applicationId "it.dtt.tv"
         minSdk 22          // Fire OS 5 (Fire Stick 1a gen) = API 22
         targetSdk 35
-        versionCode 1
-        versionName "1.0"
+        // Each GitHub build gets a higher number; the in-app updater compares it with version.txt.
+        def build = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+        versionCode build
+        versionName "1.$build"
     }
     // Fixed key committed on purpose: every CI build has the same signature, so new APKs install over old ones.
     signingConfigs {
@@ -32,5 +34,6 @@ dependencies {
     implementation "androidx.media3:media3-exoplayer-hls:$media3"
     implementation "androidx.media3:media3-exoplayer-dash:$media3"
     implementation "androidx.media3:media3-ui:$media3"
+    implementation "androidx.core:core:1.13.1" // FileProvider, to hand the downloaded update to the installer
     testImplementation "junit:junit:4.13.2"
 }

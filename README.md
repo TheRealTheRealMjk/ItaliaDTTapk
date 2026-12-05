@@ -20,4 +20,4 @@ Ogni push su GitHub compila l'APK (tab **Actions**) e lo pubblica in **Releases 
 2. Installa l'app **Downloader** dall'Amazon Appstore.
 3. In Downloader scrivi il link qui sopra → Installa.
 
-Gli aggiornamenti si installano sopra la versione precedente.
+Dalla versione con auto-aggiornamento in poi, all'apertura l'app avvisa se c'è una versione nuova e la installa (la prima volta Fire TV chiede di consentire a Italia DTT di installare app).

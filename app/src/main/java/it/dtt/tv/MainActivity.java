@@ -1,9 +1,13 @@
 package it.dtt.tv;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,6 +20,7 @@ import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.TextView;
 
+import androidx.core.content.FileProvider;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
@@ -53,6 +58,9 @@ public class MainActivity extends Activity {
             "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_italy.m3u8";
     // Italian XMLTV guide referenced by that playlist (its tvg-id values match this file).
     private static final String EPG_URL = "https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz";
+    // Published by the GitHub build: the APK and version.txt (its build number).
+    private static final String RELEASE_URL =
+            "https://github.com/TheRealTheRealMjk/ItaliaDTTapk/releases/download/latest/";
     private static final long MAX_AGE = 6 * 3600_000L; // refresh channel list and guide after this
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -122,6 +130,56 @@ public class MainActivity extends Activity {
 
         showInfo("Caricamento canali…", false);
         io.execute(this::loadPlaylist);
+        checkUpdate();
+    }
+
+    private void checkUpdate() {
+        io.execute(() -> {
+            try {
+                int latest = Integer.parseInt(new String(download(RELEASE_URL + "version.txt"), StandardCharsets.UTF_8).trim());
+                int mine = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+                if (latest > mine) ui.post(this::askUpdate);
+            } catch (Exception ignored) { } // offline or no release yet: check again next time
+        });
+    }
+
+    private void askUpdate() {
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Aggiornamento disponibile")
+                .setMessage("È disponibile una nuova versione di Italia DTT. Vuoi installarla adesso?")
+                .setPositiveButton("Aggiorna", (d, w) -> installUpdate())
+                .setNegativeButton("Più tardi", null)
+                .show();
+    }
+
+    private void installUpdate() {
+        // shortcut: Android < 7 (Fire OS 5) can't install from a content:// link; update by hand there.
+        if (Build.VERSION.SDK_INT < 24) {
+            showInfo("Aggiorna con Downloader: is.gd/italiadtt", true);
+            return;
+        }
+        showInfo("Download aggiornamento…", false);
+        io.execute(() -> {
+            try {
+                File dir = new File(getCacheDir(), "update"); // shared through FileProvider (res/xml/file_paths.xml)
+                dir.mkdirs();
+                File apk = new File(dir, "ItaliaDTT.apk");
+                try (FileOutputStream out = new FileOutputStream(apk)) {
+                    out.write(download(RELEASE_URL + "ItaliaDTT.apk"));
+                }
+                Uri uri = FileProvider.getUriForFile(this, "it.dtt.tv.files", apk);
+                Intent install = new Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                ui.post(() -> {
+                    info.setVisibility(View.GONE);
+                    startActivity(install); // system installer asks the user to confirm
+                });
+            } catch (Exception e) {
+                ui.post(() -> showInfo("Aggiornamento non riuscito, riprova più tardi", true));
+            }
+        });
     }
 
     private void loadPlaylist() {
