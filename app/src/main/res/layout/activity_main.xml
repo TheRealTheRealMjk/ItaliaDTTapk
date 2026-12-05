@@ -25,6 +25,34 @@
         android:paddingBottom="24dp"
         android:visibility="gone" />
 
+    <!-- Full TV guide (Menu key): channels on the left, the selected channel's schedule on the right. -->
+    <LinearLayout
+        android:id="@+id/guide"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F2101010"
+        android:orientation="horizontal"
+        android:paddingTop="24dp"
+        android:paddingBottom="24dp"
+        android:visibility="gone">
+
+        <ListView
+            android:id="@+id/guide_channels"
+            android:layout_width="420dp"
+            android:layout_height="match_parent"
+            android:listSelector="#2E7D32"
+            android:nextFocusRight="@+id/guide_progs" />
+
+        <ListView
+            android:id="@+id/guide_progs"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:layout_marginLeft="16dp"
+            android:listSelector="#1565C0"
+            android:nextFocusLeft="@id/guide_channels" />
+    </LinearLayout>
+
     <LinearLayout
         android:id="@+id/info"
         android:layout_width="match_parent"

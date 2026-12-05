@@ -4,10 +4,13 @@ App minimale: avvio → parte l'ultimo canale visto.
 
 **Telecomando**
 - ▲ / ▼ : canale successivo / precedente
-- OK (o ◀ o Menu) : apre la guida canali con loghi e programma in onda, OK per scegliere
+- OK (o ◀) : apre la lista canali con loghi e programma in onda, OK per scegliere
+- Menu (≡) : apre la guida TV completa: a sinistra i canali, a destra i loro programmi (◀ ▶ per passare da una colonna all'altra)
+  - OK su un programma **in onda** → va al canale
+  - OK su un programma **futuro** → *Aggiungi promemoria*; 3 minuti prima dell'inizio compare un avviso con «Vuoi andare al canale?» (solo se l'app è aperta)
 - ▶ : rimostra il programma in onda e il successivo
 - Indietro : chiude la guida (di nuovo: esce)
-- Su telefono: tocca lo schermo per aprire la guida, tocca un canale per sceglierlo
+- Su telefono: tocca lo schermo per aprire la lista canali, tieni premuto per la guida TV completa
 
 I canali vengono dalla lista pubblica [Free-TV/IPTV](https://github.com/Free-TV/IPTV) (flussi ufficiali gratuiti Rai, Mediaset, La7…), scaricata a ogni avvio. Se un flusso non va, l'app prova da sola quello di riserva.
 

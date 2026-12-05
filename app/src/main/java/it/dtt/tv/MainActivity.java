@@ -11,10 +11,12 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.format.DateUtils;
 import android.util.LruCache;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.ImageView;
 import android.widget.ListView;
@@ -80,6 +82,12 @@ public class MainActivity extends Activity {
     private View info;
     private TextView infoTitle, infoNow, infoDesc, infoNext;
     private ImageView infoLogo;
+    private View guide;
+    private ListView guideChannels, guideProgs;
+    private ArrayAdapter<Epg.Programme> progAdapter;
+    private List<Playlist.Channel> guideList = new ArrayList<>();
+    private Playlist.Channel guideChannel;
+    private AlertDialog reminderDialog;
     private SharedPreferences prefs;
     private List<Playlist.Channel> channels = new ArrayList<>();
     private Map<String, List<Epg.Programme>> epg = new HashMap<>();
@@ -101,6 +109,9 @@ public class MainActivity extends Activity {
         infoNext = findViewById(R.id.info_next);
         infoLogo = findViewById(R.id.info_logo);
         prefs = getPreferences(MODE_PRIVATE);
+        guide = findViewById(R.id.guide);
+        guideChannels = findViewById(R.id.guide_channels);
+        guideProgs = findViewById(R.id.guide_progs);
 
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true) // Rai links redirect http <-> https
@@ -127,6 +138,25 @@ public class MainActivity extends Activity {
             hideList();
             play(position);
         });
+        // Phones have no Menu key: long press opens the full TV guide.
+        findViewById(R.id.root).setOnLongClickListener(v -> {
+            showGuide();
+            return true;
+        });
+        guideChannels.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                showSchedule(guideList.get(position));
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        guideChannels.setOnItemClickListener((parent, view, position, id) -> {
+            showSchedule(guideList.get(position));
+            guideProgs.requestFocus();
+        });
+        guideProgs.setOnItemClickListener((parent, view, position, id) -> onProgramme(progAdapter.getItem(position)));
 
         showInfo("Caricamento canali…", false);
         io.execute(this::loadPlaylist);
@@ -203,26 +233,33 @@ public class MainActivity extends Activity {
                 showInfo("Nessun canale: controlla la connessione e riavvia l'app", false);
                 return;
             }
-            adapter = new ArrayAdapter<Playlist.Channel>(this, R.layout.channel_item, channels) {
-                @Override
-                public View getView(int position, View row, ViewGroup parent) {
-                    if (row == null) row = getLayoutInflater().inflate(R.layout.channel_item, parent, false);
-                    Playlist.Channel ch = getItem(position);
-                    Epg.Programme now = Epg.at(epg.get(ch.id), System.currentTimeMillis(), 0);
-                    ((TextView) row.findViewById(R.id.name)).setText(ch.toString());
-                    setText(row.findViewById(R.id.now), now == null ? null : now.title);
-                    loadLogo(row.findViewById(R.id.logo), ch.logo);
-                    return row;
-                }
-            };
+            adapter = channelAdapter(channels);
             list.setAdapter(adapter);
             playlistLoadedAt = System.currentTimeMillis();
-            String last = prefs.getString("channel_key", null);
-            int start = 0;
-            for (int i = 0; i < channels.size(); i++) if (channels.get(i).key().equals(last)) start = i;
-            play(start);
+            play(Math.max(0, indexOfKey(prefs.getString("channel_key", null))));
             loadEpg();
         });
+    }
+
+    /** Channel rows with logo and programme on air; used by the channel list and the guide. */
+    private ArrayAdapter<Playlist.Channel> channelAdapter(List<Playlist.Channel> items) {
+        return new ArrayAdapter<Playlist.Channel>(this, R.layout.channel_item, items) {
+            @Override
+            public View getView(int position, View row, ViewGroup parent) {
+                if (row == null) row = getLayoutInflater().inflate(R.layout.channel_item, parent, false);
+                Playlist.Channel ch = getItem(position);
+                Epg.Programme now = Epg.at(epg.get(ch.id), System.currentTimeMillis(), 0);
+                ((TextView) row.findViewById(R.id.name)).setText(ch.toString());
+                setText(row.findViewById(R.id.now), now == null ? null : now.title);
+                loadLogo(row.findViewById(R.id.logo), ch.logo);
+                return row;
+            }
+        };
+    }
+
+    private int indexOfKey(String key) {
+        for (int i = 0; i < channels.size(); i++) if (channels.get(i).key().equals(key)) return i;
+        return -1;
     }
 
     private void loadEpg() {
@@ -377,9 +414,138 @@ public class MainActivity extends Activity {
         findViewById(R.id.root).requestFocus();
     }
 
+    /** Full TV guide: only channels that have programme data. */
+    private void showGuide() {
+        if (channels.isEmpty()) return;
+        guideList = new ArrayList<>();
+        for (Playlist.Channel ch : channels) if (epg.containsKey(ch.id)) guideList.add(ch);
+        if (guideList.isEmpty()) {
+            showInfo(epgLoading ? "Guida TV in caricamento…" : "Guida TV non disponibile", true);
+            return;
+        }
+        hideList();
+        guideChannels.setAdapter(channelAdapter(guideList));
+        int sel = Math.max(0, guideList.indexOf(channels.get(current)));
+        showSchedule(guideList.get(sel));
+        guide.setVisibility(View.VISIBLE);
+        guideChannels.setSelection(sel);
+        guideChannels.requestFocus();
+    }
+
+    private void hideGuide() {
+        guide.setVisibility(View.GONE);
+        findViewById(R.id.root).requestFocus();
+    }
+
+    private void showSchedule(Playlist.Channel ch) {
+        guideChannel = ch;
+        long now = System.currentTimeMillis();
+        List<Epg.Programme> progs = new ArrayList<>();
+        List<Epg.Programme> all = epg.get(ch.id); // null if a guide refresh dropped this channel
+        if (all != null) for (Epg.Programme p : all) if (p.stop > now) progs.add(p);
+        progAdapter = new ArrayAdapter<Epg.Programme>(this, R.layout.channel_item, progs) {
+            @Override
+            public View getView(int position, View row, ViewGroup parent) {
+                if (row == null) row = getLayoutInflater().inflate(R.layout.channel_item, parent, false);
+                Epg.Programme p = getItem(position);
+                row.findViewById(R.id.logo).setVisibility(View.GONE);
+                String label = p.start <= System.currentTimeMillis() ? "IN ONDA  " : when(p) + "  ";
+                boolean reminded = reminders().contains(reminderOf(guideChannel, p));
+                ((TextView) row.findViewById(R.id.name)).setText(label + p.title + (reminded ? "  🔔" : ""));
+                setText(row.findViewById(R.id.now), p.desc);
+                return row;
+            }
+        };
+        guideProgs.setAdapter(progAdapter);
+    }
+
+    private String when(Epg.Programme p) {
+        return DateUtils.isToday(p.start) ? hhmm.format(p.start)
+                : new SimpleDateFormat("EEE HH:mm", Locale.ITALY).format(p.start);
+    }
+
+    /** On air: watch it. Future: add or remove a reminder. */
+    private void onProgramme(Epg.Programme p) {
+        if (p.start <= System.currentTimeMillis()) {
+            int i = indexOfKey(guideChannel.key());
+            hideGuide();
+            if (i >= 0) play(i);
+            return;
+        }
+        String r = reminderOf(guideChannel, p);
+        boolean has = reminders().contains(r);
+        new AlertDialog.Builder(this)
+                .setTitle(p.title)
+                .setMessage(when(p) + " su " + guideChannel.name + (p.desc == null ? "" : "\n\n" + p.desc))
+                .setPositiveButton(has ? "Rimuovi promemoria" : "Aggiungi promemoria", (d, w) -> {
+                    Set<String> set = reminders();
+                    if (has) set.remove(r);
+                    else set.add(r);
+                    prefs.edit().putStringSet("reminders", set).apply();
+                    progAdapter.notifyDataSetChanged();
+                    showInfo(has ? "Promemoria rimosso" : "Promemoria aggiunto: avviso 3 minuti prima", true);
+                })
+                .setNegativeButton("Annulla", null)
+                .show();
+    }
+
+    /** A modifiable copy: the set returned by SharedPreferences must not be changed. */
+    private Set<String> reminders() {
+        return new HashSet<>(prefs.getStringSet("reminders", new HashSet<>()));
+    }
+
+    private static String reminderOf(Playlist.Channel ch, Epg.Programme p) {
+        return new Reminder(ch.key(), p.start, p.stop, p.title).toString();
+    }
+
+    // shortcut: checks only while the app is open (Fire TV has no useful background notifications); an
+    // AlarmManager + notification would be needed to alert from other apps.
+    private final Runnable checkReminders = new Runnable() {
+        @Override
+        public void run() {
+            ui.postDelayed(this, 20_000);
+            if (channels.isEmpty() || (reminderDialog != null && reminderDialog.isShowing())) return;
+            long now = System.currentTimeMillis();
+            Set<String> set = reminders();
+            Reminder due = null;
+            for (String s : new ArrayList<>(set)) {
+                Reminder r = Reminder.parse(s);
+                if (r == null || now >= r.stop) set.remove(s); // missed or damaged: drop it
+                else if (due == null && r.due(now)) {
+                    due = r;
+                    set.remove(s);
+                }
+            }
+            prefs.edit().putStringSet("reminders", set).apply();
+            if (due == null) return;
+            String key = due.channelKey;
+            int i = indexOfKey(key);
+            String msg = due.title + (due.start > now ? " inizia alle " : " è iniziato alle ") + hhmm.format(due.start)
+                    + (i < 0 ? "" : " su " + channels.get(i).name + ".\n\nVuoi andare al canale?");
+            AlertDialog.Builder b = new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("🔔 Promemoria")
+                    .setMessage(msg)
+                    .setNegativeButton(i < 0 ? "OK" : "No", null);
+            if (i >= 0) b.setPositiveButton("Sì", (d, w) -> {
+                hideGuide();
+                hideList();
+                int j = indexOfKey(key); // list may have been refreshed meanwhile
+                if (j >= 0) play(j);
+            });
+            reminderDialog = b.show();
+        }
+    };
+
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (list.getVisibility() == View.VISIBLE) return super.onKeyDown(keyCode, event);
+        if (keyCode == KeyEvent.KEYCODE_MENU) { // "≡" key: full TV guide
+            if (guide.getVisibility() == View.VISIBLE) hideGuide();
+            else showGuide();
+            return true;
+        }
+        if (list.getVisibility() == View.VISIBLE || guide.getVisibility() == View.VISIBLE) {
+            return super.onKeyDown(keyCode, event);
+        }
         switch (keyCode) {
             case KeyEvent.KEYCODE_DPAD_UP:
             case KeyEvent.KEYCODE_CHANNEL_UP:
@@ -396,7 +562,6 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_DPAD_LEFT:
-            case KeyEvent.KEYCODE_MENU:
                 showList();
                 return true;
             default:
@@ -406,13 +571,16 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (list.getVisibility() == View.VISIBLE) hideList();
+        if (guide.getVisibility() == View.VISIBLE) hideGuide();
+        else if (list.getVisibility() == View.VISIBLE) hideList();
         else super.onBackPressed();
     }
 
     @Override
     protected void onStart() {
         super.onStart();
+        ui.removeCallbacks(checkReminders);
+        ui.post(checkReminders);
         if (channels.isEmpty()) return;
         if (System.currentTimeMillis() - playlistLoadedAt > MAX_AGE) {
             io.execute(this::loadPlaylist); // back from background after hours: get the updated list, then play
@@ -425,6 +593,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        ui.removeCallbacks(checkReminders);
         player.stop(); // live TV: restart at the live edge when coming back
     }
 
