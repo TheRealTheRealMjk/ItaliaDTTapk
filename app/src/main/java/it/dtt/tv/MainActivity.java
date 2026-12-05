@@ -76,6 +76,8 @@ public class MainActivity extends Activity {
         });
         ((PlayerView) findViewById(R.id.player)).setPlayer(player);
 
+        // Phones: a tap opens the guide (PlayerView without controller passes touches to the parent).
+        findViewById(R.id.root).setOnClickListener(v -> showList());
         list.setOnItemClickListener((parent, view, position, id) -> {
             hideList();
             play(position);

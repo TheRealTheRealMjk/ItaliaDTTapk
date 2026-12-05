@@ -6,6 +6,7 @@ App minimale: avvio → parte l'ultimo canale visto.
 - ▲ / ▼ : canale successivo / precedente
 - OK (o ◀ o Menu) : apre la guida canali, OK per scegliere
 - Indietro : chiude la guida (di nuovo: esce)
+- Su telefono: tocca lo schermo per aprire la guida, tocca un canale per sceglierlo
 
 I canali vengono dalla lista pubblica [Free-TV/IPTV](https://github.com/Free-TV/IPTV) (flussi ufficiali gratuiti Rai, Mediaset, La7…), scaricata a ogni avvio. Se un flusso non va, l'app prova da sola quello di riserva.
 
