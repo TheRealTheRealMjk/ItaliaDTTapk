@@ -6,8 +6,8 @@
 
     <application
         android:label="Italia DTT"
-        android:icon="@drawable/flag"
-        android:banner="@drawable/flag"
+        android:icon="@drawable/ic_launcher"
+        android:banner="@drawable/banner"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
         android:usesCleartextTraffic="true">
         <activity
