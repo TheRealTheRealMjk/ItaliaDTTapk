@@ -4,7 +4,8 @@ App minimale: avvio → parte l'ultimo canale visto.
 
 **Telecomando**
 - ▲ / ▼ : canale successivo / precedente
-- OK (o ◀ o Menu) : apre la guida canali, OK per scegliere
+- OK (o ◀ o Menu) : apre la guida canali con loghi e programma in onda, OK per scegliere
+- ▶ : rimostra il programma in onda e il successivo
 - Indietro : chiude la guida (di nuovo: esce)
 - Su telefono: tocca lo schermo per aprire la guida, tocca un canale per sceglierlo
 

@@ -2,12 +2,17 @@ package it.dtt.tv;
 
 import android.app.Activity;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.LruCache;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
+import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.TextView;
 
@@ -29,23 +34,49 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.zip.GZIPInputStream;
 
 public class MainActivity extends Activity {
 
-    // Community-maintained list of free, official Italian streams (Rai, Mediaset, La7...), with LCN numbers.
+    // Community-maintained list of free, official Italian streams (Rai, Mediaset, La7...), with LCN numbers and logos.
     private static final String PLAYLIST_URL =
             "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_italy.m3u8";
+    // Italian XMLTV guide referenced by that playlist (its tvg-id values match this file).
+    private static final String EPG_URL = "https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz";
+    private static final long EPG_MAX_AGE = 6 * 3600_000L;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newFixedThreadPool(4);
+    private final LruCache<String, Bitmap> logos = new LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(String key, Bitmap b) {
+            return b.getByteCount();
+        }
+    };
+    private final SimpleDateFormat hhmm = new SimpleDateFormat("HH:mm", Locale.ITALY);
     private final Runnable hideInfo = () -> findViewById(R.id.info).setVisibility(View.GONE);
 
     private ExoPlayer player;
     private ListView list;
-    private TextView info;
+    private ArrayAdapter<Playlist.Channel> adapter;
+    private View info;
+    private TextView infoTitle, infoNow, infoDesc, infoNext;
+    private ImageView infoLogo;
     private SharedPreferences prefs;
     private List<Playlist.Channel> channels = new ArrayList<>();
+    private Map<String, List<Epg.Programme>> epg = new HashMap<>();
+    private long epgLoadedAt;
+    private boolean epgLoading;
     private int current;
     private int urlIndex;
 
@@ -55,6 +86,11 @@ public class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
         list = findViewById(R.id.list);
         info = findViewById(R.id.info);
+        infoTitle = findViewById(R.id.info_title);
+        infoNow = findViewById(R.id.info_now);
+        infoDesc = findViewById(R.id.info_desc);
+        infoNext = findViewById(R.id.info_next);
+        infoLogo = findViewById(R.id.info_logo);
         prefs = getPreferences(MODE_PRIVATE);
 
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
@@ -84,23 +120,20 @@ public class MainActivity extends Activity {
         });
 
         showInfo("Caricamento canali…", false);
-        new Thread(this::loadPlaylist).start();
+        io.execute(this::loadPlaylist);
     }
 
     private void loadPlaylist() {
         File cache = new File(getFilesDir(), "playlist.m3u");
         String text = null;
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL(PLAYLIST_URL).openConnection();
-            c.setConnectTimeout(15000);
-            c.setReadTimeout(15000);
-            text = read(c.getInputStream());
+            text = new String(download(PLAYLIST_URL), StandardCharsets.UTF_8);
             try (FileOutputStream out = new FileOutputStream(cache)) {
                 out.write(text.getBytes(StandardCharsets.UTF_8));
             }
         } catch (IOException e) {
             try { // offline or list unreachable: use the last list that worked
-                if (cache.exists()) text = read(new FileInputStream(cache));
+                if (cache.exists()) text = new String(read(new FileInputStream(cache)), StandardCharsets.UTF_8);
             } catch (IOException ignored) { }
         }
         List<Playlist.Channel> parsed = text == null ? new ArrayList<>() : Playlist.parse(text);
@@ -111,17 +144,100 @@ public class MainActivity extends Activity {
                 showInfo("Nessun canale: controlla la connessione e riavvia l'app", false);
                 return;
             }
-            list.setAdapter(new ArrayAdapter<>(this, R.layout.channel_item, channels));
+            adapter = new ArrayAdapter<Playlist.Channel>(this, R.layout.channel_item, channels) {
+                @Override
+                public View getView(int position, View row, ViewGroup parent) {
+                    if (row == null) row = getLayoutInflater().inflate(R.layout.channel_item, parent, false);
+                    Playlist.Channel ch = getItem(position);
+                    Epg.Programme now = Epg.at(epg.get(ch.id), System.currentTimeMillis(), 0);
+                    ((TextView) row.findViewById(R.id.name)).setText(ch.toString());
+                    setText(row.findViewById(R.id.now), now == null ? null : now.title);
+                    loadLogo(row.findViewById(R.id.logo), ch.logo);
+                    return row;
+                }
+            };
+            list.setAdapter(adapter);
             play(Math.min(prefs.getInt("channel", 0), channels.size() - 1));
+            loadEpg();
         });
     }
 
-    private static String read(InputStream in) throws IOException {
+    private void loadEpg() {
+        if (epgLoading) return;
+        epgLoading = true;
+        Set<String> ids = new HashSet<>();
+        for (Playlist.Channel ch : channels) if (ch.id != null) ids.add(ch.id);
+        io.execute(() -> {
+            Map<String, List<Epg.Programme>> parsed = null;
+            try {
+                HttpURLConnection c = open(EPG_URL);
+                try (InputStream in = new GZIPInputStream(c.getInputStream())) {
+                    parsed = Epg.parse(in, ids, System.currentTimeMillis());
+                }
+            } catch (Exception ignored) { } // no guide: channels still work, banner shows only the name
+            Map<String, List<Epg.Programme>> result = parsed;
+            ui.post(() -> {
+                epgLoading = false;
+                if (result == null || isDestroyed()) return;
+                epg = result;
+                epgLoadedAt = System.currentTimeMillis();
+                adapter.notifyDataSetChanged();
+                // first launch: the banner was shown before the guide arrived
+                if (info.getVisibility() == View.VISIBLE
+                        && infoTitle.getText().toString().equals(channels.get(current).toString().trim())) {
+                    showChannelInfo();
+                }
+            });
+        });
+    }
+
+    private void loadLogo(ImageView view, String url) {
+        view.setTag(url);
+        view.setImageDrawable(null);
+        if (url == null) return;
+        Bitmap cached = logos.get(url);
+        if (cached != null) {
+            view.setImageBitmap(cached);
+            return;
+        }
+        io.execute(() -> {
+            Bitmap b = null;
+            try {
+                byte[] data = download(url);
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(data, 0, data.length, o);
+                o.inSampleSize = 1;
+                while (o.outHeight / (o.inSampleSize * 2) >= 144) o.inSampleSize *= 2; // logos are shown ≤72dp tall
+                o.inJustDecodeBounds = false;
+                b = BitmapFactory.decodeByteArray(data, 0, data.length, o);
+            } catch (IOException ignored) { } // no logo: row shows just the name
+            Bitmap bitmap = b;
+            if (bitmap == null) return;
+            ui.post(() -> {
+                logos.put(url, bitmap);
+                if (url.equals(view.getTag())) view.setImageBitmap(bitmap); // row not recycled meanwhile
+            });
+        });
+    }
+
+    private static HttpURLConnection open(String url) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(30000);
+        return c;
+    }
+
+    private static byte[] download(String url) throws IOException {
+        return read(open(url).getInputStream());
+    }
+
+    private static byte[] read(InputStream in) throws IOException {
         try (InputStream is = in) {
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
             byte[] chunk = new byte[16384];
             for (int n; (n = is.read(chunk)) > 0; ) buf.write(chunk, 0, n);
-            return buf.toString("UTF-8");
+            return buf.toByteArray();
         }
     }
 
@@ -130,7 +246,7 @@ public class MainActivity extends Activity {
         current = (index + channels.size()) % channels.size();
         urlIndex = 0;
         prefs.edit().putInt("channel", current).apply();
-        showInfo(channels.get(current).toString().trim(), true);
+        showChannelInfo();
         startUrl();
     }
 
@@ -151,15 +267,43 @@ public class MainActivity extends Activity {
         else showInfo(ch.name + " – non disponibile al momento", true);
     }
 
+    /** Banner with logo, programme on air (with description) and the next one. */
+    private void showChannelInfo() {
+        Playlist.Channel ch = channels.get(current);
+        List<Epg.Programme> guide = epg.get(ch.id);
+        long now = System.currentTimeMillis();
+        Epg.Programme on = Epg.at(guide, now, 0);
+        Epg.Programme next = Epg.at(guide, now, 1);
+        showInfo(ch.toString().trim(), true);
+        infoLogo.setVisibility(View.VISIBLE);
+        loadLogo(infoLogo, ch.logo);
+        setText(infoNow, on == null ? null : hhmm.format(on.start) + " – " + hhmm.format(on.stop) + "   " + on.title);
+        setText(infoDesc, on == null ? null : on.desc);
+        setText(infoNext, next == null ? null : "Dopo: " + hhmm.format(next.start) + "   " + next.title);
+        ui.removeCallbacks(hideInfo);
+        ui.postDelayed(hideInfo, 7000);
+    }
+
+    /** Plain message banner. */
     private void showInfo(String text, boolean autoHide) {
-        info.setText(text);
+        infoTitle.setText(text);
+        infoLogo.setVisibility(View.GONE);
+        setText(infoNow, null);
+        setText(infoDesc, null);
+        setText(infoNext, null);
         info.setVisibility(View.VISIBLE);
         ui.removeCallbacks(hideInfo);
         if (autoHide) ui.postDelayed(hideInfo, 4000);
     }
 
+    private static void setText(TextView view, String text) {
+        view.setText(text);
+        view.setVisibility(text == null || text.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
     private void showList() {
         if (channels.isEmpty()) return;
+        adapter.notifyDataSetChanged(); // refresh "now on air"
         list.setVisibility(View.VISIBLE);
         list.setSelection(current);
         list.requestFocus();
@@ -182,6 +326,10 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_CHANNEL_DOWN:
                 play(current - 1);
                 return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+            case KeyEvent.KEYCODE_INFO:
+                if (!channels.isEmpty()) showChannelInfo();
+                return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_DPAD_LEFT:
@@ -202,7 +350,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        if (!channels.isEmpty()) startUrl();
+        if (channels.isEmpty()) return;
+        startUrl();
+        if (System.currentTimeMillis() - epgLoadedAt > EPG_MAX_AGE) loadEpg();
     }
 
     @Override
@@ -215,6 +365,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         ui.removeCallbacksAndMessages(null);
+        io.shutdownNow();
         player.release();
     }
 }
