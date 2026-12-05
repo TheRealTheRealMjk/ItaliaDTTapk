@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
             "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_italy.m3u8";
     // Italian XMLTV guide referenced by that playlist (its tvg-id values match this file).
     private static final String EPG_URL = "https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz";
-    private static final long EPG_MAX_AGE = 6 * 3600_000L;
+    private static final long MAX_AGE = 6 * 3600_000L; // refresh channel list and guide after this
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newFixedThreadPool(4);
@@ -76,6 +76,7 @@ public class MainActivity extends Activity {
     private List<Playlist.Channel> channels = new ArrayList<>();
     private Map<String, List<Epg.Programme>> epg = new HashMap<>();
     private long epgLoadedAt;
+    private long playlistLoadedAt;
     private boolean epgLoading;
     private int current;
     private int urlIndex;
@@ -157,7 +158,11 @@ public class MainActivity extends Activity {
                 }
             };
             list.setAdapter(adapter);
-            play(Math.min(prefs.getInt("channel", 0), channels.size() - 1));
+            playlistLoadedAt = System.currentTimeMillis();
+            String last = prefs.getString("channel_key", null);
+            int start = 0;
+            for (int i = 0; i < channels.size(); i++) if (channels.get(i).key().equals(last)) start = i;
+            play(start);
             loadEpg();
         });
     }
@@ -245,7 +250,7 @@ public class MainActivity extends Activity {
         if (channels.isEmpty()) return;
         current = (index + channels.size()) % channels.size();
         urlIndex = 0;
-        prefs.edit().putInt("channel", current).apply();
+        prefs.edit().putString("channel_key", channels.get(current).key()).apply();
         showChannelInfo();
         startUrl();
     }
@@ -351,8 +356,12 @@ public class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         if (channels.isEmpty()) return;
+        if (System.currentTimeMillis() - playlistLoadedAt > MAX_AGE) {
+            io.execute(this::loadPlaylist); // back from background after hours: get the updated list, then play
+            return;
+        }
         startUrl();
-        if (System.currentTimeMillis() - epgLoadedAt > EPG_MAX_AGE) loadEpg();
+        if (System.currentTimeMillis() - epgLoadedAt > MAX_AGE) loadEpg();
     }
 
     @Override

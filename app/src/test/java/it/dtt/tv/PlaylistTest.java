@@ -28,5 +28,7 @@ public class PlaylistTest {
         assertEquals(2, ch.get(1).number);
         assertEquals("Tele Locale, Roma", ch.get(2).name);
         assertEquals(0, ch.get(2).number);
+        assertEquals("#1", ch.get(0).key());
+        assertEquals("Tele Locale, Roma", ch.get(2).key());
     }
 }

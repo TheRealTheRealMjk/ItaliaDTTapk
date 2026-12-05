@@ -25,6 +25,11 @@ final class Playlist {
             this.logo = logo;
         }
 
+        /** Stable identity across playlist updates (positions shift when channels are added or removed). */
+        String key() {
+            return number > 0 ? "#" + number : name;
+        }
+
         @Override
         public String toString() {
             return (number > 0 ? number : "  ") + "   " + name;
@@ -46,9 +51,8 @@ final class Playlist {
                         attr(line, "tvg-id"),
                         attr(line, "tvg-logo"));
             } else if (!line.isEmpty() && !line.startsWith("#") && pending != null) {
-                String key = pending.number > 0 ? "#" + pending.number : pending.name;
-                Channel ch = byKey.get(key);
-                if (ch == null) byKey.put(key, ch = pending);
+                Channel ch = byKey.get(pending.key());
+                if (ch == null) byKey.put(pending.key(), ch = pending);
                 ch.urls.add(line);
                 pending = null;
             }
